@@ -1,0 +1,12 @@
+from pathlib import Path
+
+DATA_DIR = Path(__file__).parent.parent / "data"
+QDRANT_URL = "http://localhost:6333"
+COLLECTION_NAME = "notes"
+
+EMBED_MODEL = "bge-m3"
+GENERATION_MODEL = "dmtx/qwen3.5-9b-abliterated"
+
+CHUNK_SIZE = 200
+CHUNK_OVERLAP = 50
+TOP_K = 5
