@@ -3,7 +3,7 @@ import ollama
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams, PointStruct
 
-from config import DATA_DIR, QDRANT_URL, COLLECTION_NAME, EMBED_MODEL, CHUNK_SIZE, CHUNK_OVERLAP
+from config import DATA_DIR, QDRANT_URL, COLLECTION_NAME, EMBED_MODEL
 
 
 def load_documents():
@@ -14,19 +14,15 @@ def load_documents():
     return docs
 
 
-def chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
-    words = text.split()
-    chunks = []
-    start = 0
-    while start < len(words):
-        chunk = " ".join(words[start : start + size])
-        chunks.append(chunk)
-        start += size - overlap
-    return chunks
+def chunk_text(text):
+    paragraphs = [p.strip() for p in text.split("\n\n") if len(p.strip()) >= 30]
+    return paragraphs if paragraphs else [text.strip()]
 
 
 def embed(text):
     response = ollama.embed(model=EMBED_MODEL, input=text)
+    if not response.embeddings:
+        return None
     return response.embeddings[0]
 
 
@@ -50,6 +46,9 @@ def ingest():
         print(f"  {doc['source']}: {len(chunks)} chunks")
         for chunk in chunks:
             vector = embed(chunk)
+            if vector is None:
+                print(f"    skipped empty embedding: {repr(chunk[:60])}")
+                continue
             if not points:
                 setup_collection(client, len(vector))
             points.append(

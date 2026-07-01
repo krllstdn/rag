@@ -1,8 +1,17 @@
 import sys
 import ollama
+from sentence_transformers import CrossEncoder
 from qdrant_client import QdrantClient
 
-from config import QDRANT_URL, COLLECTION_NAME, EMBED_MODEL, GENERATION_MODEL, TOP_K
+from config import QDRANT_URL, COLLECTION_NAME, EMBED_MODEL, GENERATION_MODEL, TOP_K, RERANK_TOP_K, RERANKER_MODEL
+
+_reranker = None
+
+def get_reranker():
+    global _reranker
+    if _reranker is None:
+        _reranker = CrossEncoder(RERANKER_MODEL)
+    return _reranker
 
 
 def retrieve(client, question):
@@ -10,9 +19,15 @@ def retrieve(client, question):
     results = client.query_points(
         collection_name=COLLECTION_NAME,
         query=vector,
-        limit=TOP_K,
+        limit=RERANK_TOP_K,
     ).points
-    return results
+
+    reranker = get_reranker()
+    pairs = [(question, r.payload["text"]) for r in results]
+    scores = reranker.predict(pairs)
+
+    ranked = sorted(zip(scores, results), key=lambda x: x[0], reverse=True)
+    return [r for _, r in ranked[:TOP_K]]
 
 
 MAX_CHUNK_WORDS = 120

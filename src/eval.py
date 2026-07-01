@@ -1,19 +1,14 @@
 import json
-import ollama
+from query import retrieve
 from qdrant_client import QdrantClient
 
-from config import QDRANT_URL, COLLECTION_NAME, EMBED_MODEL, TOP_K
+from config import QDRANT_URL
 
 EVAL_PATH = "eval.json"
 
 
 def retrieve_sources(client, question):
-    vector = ollama.embed(model=EMBED_MODEL, input=question).embeddings[0]
-    results = client.query_points(
-        collection_name=COLLECTION_NAME,
-        query=vector,
-        limit=TOP_K,
-    ).points
+    results = retrieve(client, question)
     return [r.payload["source"] for r in results]
 
 

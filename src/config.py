@@ -10,3 +10,5 @@ GENERATION_MODEL = "dmtx/qwen3.5-9b-abliterated"
 CHUNK_SIZE = 200
 CHUNK_OVERLAP = 50
 TOP_K = 5
+RERANK_TOP_K = 10
+RERANKER_MODEL = "BAAI/bge-reranker-v2-m3"
