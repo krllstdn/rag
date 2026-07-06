@@ -1,9 +1,12 @@
 import sys
+import numpy as np
 import ollama
 from sentence_transformers import CrossEncoder
 from qdrant_client import QdrantClient
 
 from config import QDRANT_URL, COLLECTION_NAME, EMBED_MODEL, GENERATION_MODEL, TOP_K, RERANK_TOP_K, RERANKER_MODEL
+
+MMR_LAMBDA = 0.7  # 1.0 = pure relevance, 0.0 = pure diversity
 
 _reranker = None
 
@@ -14,12 +17,39 @@ def get_reranker():
     return _reranker
 
 
+def cosine_sim(a, b):
+    a, b = np.array(a), np.array(b)
+    return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+
+def mmr(ranked, vectors, k, lmbda=MMR_LAMBDA):
+    selected = []
+    selected_vecs = []
+    candidates = list(zip(ranked, vectors))
+
+    while len(selected) < k and candidates:
+        best_score = -float("inf")
+        best_idx = 0
+        for i, ((rel_score, result), vec) in enumerate(candidates):
+            redundancy = max((cosine_sim(vec, sv) for sv in selected_vecs), default=0)
+            mmr_score = lmbda * rel_score - (1 - lmbda) * redundancy
+            if mmr_score > best_score:
+                best_score = mmr_score
+                best_idx = i
+        (_, result), vec = candidates.pop(best_idx)
+        selected.append(result)
+        selected_vecs.append(vec)
+
+    return selected
+
+
 def retrieve(client, question):
-    vector = ollama.embed(model=EMBED_MODEL, input=question).embeddings[0]
+    query_vector = ollama.embed(model=EMBED_MODEL, input=question).embeddings[0]
     results = client.query_points(
         collection_name=COLLECTION_NAME,
-        query=vector,
+        query=query_vector,
         limit=RERANK_TOP_K,
+        with_vectors=True,
     ).points
 
     reranker = get_reranker()
@@ -27,7 +57,17 @@ def retrieve(client, question):
     scores = reranker.predict(pairs)
 
     ranked = sorted(zip(scores, results), key=lambda x: x[0], reverse=True)
-    return [r for _, r in ranked[:TOP_K]]
+
+    seen_texts = set()
+    deduped = []
+    for s, r in ranked:
+        text = r.payload["text"]
+        if text not in seen_texts:
+            seen_texts.add(text)
+            deduped.append((s, r))
+
+    ranked_vectors = [r.vector for _, r in deduped]
+    return mmr(deduped, ranked_vectors, k=TOP_K)
 
 
 MAX_CHUNK_WORDS = 120
@@ -37,10 +77,34 @@ SYSTEM_STRUCTURED = "You are a helpful assistant. Answer ONLY using the provided
 SYSTEM_PROSE = "You are a helpful assistant. Write a coherent, flowing response using ONLY the provided notes. Do not add any knowledge from outside the notes. Preserve the tone, stance and voice of the notes exactly — do not soften, neutralize or reframe them. No bullet points. Cite the note in brackets when you use it."
 
 
-def build_messages(question, results, prose=False):
+def get_context_with_neighbors(client, result):
+    source = result.payload["source"]
+    idx = result.payload.get("chunk_index")
+    if idx is None:
+        return result.payload["text"]
+
+    from qdrant_client.models import Filter, FieldCondition, MatchValue, Range
+    neighbor_indices = [i for i in [idx - 1, idx, idx + 1] if i >= 0]
+
+    hits, _ = client.scroll(
+        collection_name=COLLECTION_NAME,
+        scroll_filter=Filter(must=[
+            FieldCondition(key="source", match=MatchValue(value=source)),
+            FieldCondition(key="chunk_index", range=Range(gte=neighbor_indices[0], lte=neighbor_indices[-1])),
+        ]),
+        limit=3,
+        with_payload=True,
+        with_vectors=False,
+    )
+    hits_sorted = sorted(hits, key=lambda h: h.payload["chunk_index"])
+    return "\n\n".join(h.payload["text"] for h in hits_sorted)
+
+
+def build_messages(question, results, prose=False, client=None):
     context_parts = []
     for r in results:
-        text = " ".join(r.payload["text"].split()[:MAX_CHUNK_WORDS])
+        text = get_context_with_neighbors(client, r) if client else r.payload["text"]
+        text = " ".join(text.split()[:MAX_CHUNK_WORDS * 2])
         context_parts.append(f"[{r.payload['source']}]\n{text}")
     context = "\n\n---\n\n".join(context_parts)
 
@@ -55,7 +119,7 @@ def build_messages(question, results, prose=False):
 def ask(question, prose=False, think=False):
     client = QdrantClient(url=QDRANT_URL)
     results = retrieve(client, question)
-    messages = build_messages(question, results, prose=prose)
+    messages = build_messages(question, results, prose=prose, client=client)
 
     print("\nSources:")
     for r in results:
