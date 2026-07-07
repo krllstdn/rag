@@ -11,3 +11,4 @@ python-dotenv
 telethon
 fastapi
 uvicorn
+aiosqlite

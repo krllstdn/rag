@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>rawrag</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, sans-serif; background: #0f0f0f; color: #e0e0e0; height: 100vh; display: flex; }
+
+  #sidebar {
+    width: 280px; min-width: 280px; background: #1a1a1a; border-right: 1px solid #2a2a2a;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  #sidebar h2 { padding: 16px; font-size: 13px; color: #666; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #2a2a2a; }
+  #history-list { overflow-y: auto; flex: 1; }
+  .history-item {
+    padding: 10px 16px; cursor: pointer; border-bottom: 1px solid #222;
+    font-size: 13px; color: #aaa; display: flex; justify-content: space-between; align-items: start; gap: 8px;
+  }
+  .history-item:hover { background: #222; color: #e0e0e0; }
+  .history-item.active { background: #1e2a1e; color: #7ec87e; }
+  .history-item span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .del-btn { color: #444; cursor: pointer; font-size: 16px; flex-shrink: 0; }
+  .del-btn:hover { color: #e05555; }
+
+  #main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+
+  #answer-area {
+    flex: 1; overflow-y: auto; padding: 32px 40px;
+  }
+  #answer-box { max-width: 760px; margin: 0 auto; }
+  #question-display { font-size: 20px; font-weight: 600; margin-bottom: 24px; color: #fff; line-height: 1.4; }
+  #answer-text { font-size: 15px; line-height: 1.8; white-space: pre-wrap; color: #ddd; }
+  #sources { margin-top: 24px; }
+  #sources h4 { font-size: 11px; color: #555; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+  .source-tag {
+    display: inline-block; background: #1e2a1e; color: #7ec87e;
+    font-size: 11px; padding: 2px 8px; border-radius: 4px; margin: 2px; border: 1px solid #2a3a2a;
+  }
+  #placeholder { color: #333; font-size: 15px; text-align: center; margin-top: 120px; }
+
+  #input-area { padding: 20px 40px; border-top: 1px solid #2a2a2a; background: #0f0f0f; }
+  #input-inner { max-width: 760px; margin: 0 auto; }
+  #input-row { display: flex; gap: 10px; }
+  #question-input {
+    flex: 1; background: #1a1a1a; border: 1px solid #2a2a2a; color: #e0e0e0;
+    padding: 12px 16px; border-radius: 8px; font-size: 15px; outline: none;
+  }
+  #question-input:focus { border-color: #3a5a3a; }
+  #submit-btn {
+    background: #2a4a2a; color: #7ec87e; border: none; padding: 12px 20px;
+    border-radius: 8px; cursor: pointer; font-size: 15px; white-space: nowrap;
+  }
+  #submit-btn:hover { background: #3a5a3a; }
+  #submit-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  #toggles { display: flex; gap: 16px; margin-top: 10px; }
+  .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #666; cursor: pointer; user-select: none; }
+  .toggle input { accent-color: #7ec87e; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h2>History</h2>
+  <div id="history-list"></div>
+</div>
+
+<div id="main">
+  <div id="answer-area">
+    <div id="answer-box">
+      <div id="placeholder">Ask something about your notes.</div>
+      <div id="question-display" style="display:none"></div>
+      <div id="answer-text"></div>
+      <div id="sources" style="display:none">
+        <h4>Sources</h4>
+        <div id="sources-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="input-area">
+    <div id="input-inner">
+      <div id="input-row">
+        <input id="question-input" type="text" placeholder="Ask your notes..." autocomplete="off">
+        <button id="submit-btn">Ask</button>
+      </div>
+      <div id="toggles">
+        <label class="toggle"><input type="checkbox" id="toggle-prose"> Prose</label>
+        <label class="toggle"><input type="checkbox" id="toggle-lite"> Lite (4B)</label>
+        <label class="toggle"><input type="checkbox" id="toggle-think"> Think</label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const historyList = document.getElementById('history-list');
+  const questionDisplay = document.getElementById('question-display');
+  const answerText = document.getElementById('answer-text');
+  const sourcesList = document.getElementById('sources-list');
+  const sourcesDiv = document.getElementById('sources');
+  const placeholder = document.getElementById('placeholder');
+  const submitBtn = document.getElementById('submit-btn');
+  const input = document.getElementById('question-input');
+
+  let activeId = null;
+
+  async function loadHistory() {
+    const res = await fetch('/history');
+    const items = await res.json();
+    historyList.innerHTML = '';
+    items.forEach(item => {
+      const div = document.createElement('div');
+      div.className = 'history-item' + (item.id === activeId ? ' active' : '');
+      div.dataset.id = item.id;
+      div.innerHTML = `<span>${item.question}</span><span class="del-btn" data-id="${item.id}">×</span>`;
+      div.querySelector('span:first-child').onclick = () => showStored(item);
+      div.querySelector('.del-btn').onclick = async (e) => {
+        e.stopPropagation();
+        await fetch('/history/' + item.id, {method: 'DELETE'});
+        if (activeId === item.id) { clearDisplay(); activeId = null; }
+        loadHistory();
+      };
+      historyList.appendChild(div);
+    });
+  }
+
+  function showStored(item) {
+    activeId = item.id;
+    placeholder.style.display = 'none';
+    questionDisplay.style.display = 'block';
+    questionDisplay.textContent = item.question;
+    answerText.textContent = item.answer;
+    showSources(item.sources);
+    loadHistory();
+  }
+
+  function showSources(sources) {
+    if (!sources || !sources.length) { sourcesDiv.style.display = 'none'; return; }
+    sourcesDiv.style.display = 'block';
+    sourcesList.innerHTML = sources.map(s =>
+      `<span class="source-tag">${s.source} (${s.score})</span>`
+    ).join('');
+  }
+
+  function clearDisplay() {
+    placeholder.style.display = 'block';
+    questionDisplay.style.display = 'none';
+    answerText.textContent = '';
+    sourcesDiv.style.display = 'none';
+  }
+
+  async function ask() {
+    const question = input.value.trim();
+    if (!question) return;
+
+    const prose = document.getElementById('toggle-prose').checked;
+    const lite = document.getElementById('toggle-lite').checked;
+    const think = document.getElementById('toggle-think').checked;
+
+    activeId = null;
+    placeholder.style.display = 'none';
+    questionDisplay.style.display = 'block';
+    questionDisplay.textContent = question;
+    answerText.textContent = '';
+    sourcesDiv.style.display = 'none';
+    submitBtn.disabled = true;
+    input.value = '';
+
+    const res = await fetch('/query/stream', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({question, prose, think, lite}),
+    });
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const data = line.slice(6);
+        if (data === '[DONE]') { await loadHistory(); break; }
+        try {
+          const obj = JSON.parse(data);
+          if (obj.sources) showSources(obj.sources);
+          if (obj.token) answerText.textContent += obj.token;
+        } catch {}
+      }
+    }
+    submitBtn.disabled = false;
+  }
+
+  submitBtn.onclick = ask;
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') ask(); });
+
+  loadHistory();
+</script>
+</body>
+</html>
