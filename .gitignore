@@ -6,3 +6,5 @@ __pycache__/
 .env
 *.session
 history.db
+.DS_Store
+src/eval.json
