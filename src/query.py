@@ -67,7 +67,14 @@ def retrieve(client, question):
             deduped.append((s, r))
 
     ranked_vectors = [r.vector for _, r in deduped]
-    return mmr(deduped, ranked_vectors, k=TOP_K)
+    selected = mmr(deduped, ranked_vectors, k=TOP_K)
+
+    # lost in the middle: best chunk first, second best last, rest in middle
+    if len(selected) > 2:
+        reordered = [selected[0]] + selected[2:] + [selected[1]]
+    else:
+        reordered = selected
+    return reordered
 
 
 MAX_CHUNK_WORDS = 120
