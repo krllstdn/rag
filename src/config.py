@@ -6,6 +6,7 @@ COLLECTION_NAME = "notes"
 
 EMBED_MODEL = "bge-m3"
 GENERATION_MODEL = "dmtx/qwen3.5-9b-abliterated"
+GENERATION_MODEL_LITE = "richardyoung/qwen3-4b-instruct-2507-abliterated"
 
 CHUNK_SIZE = 200
 CHUNK_OVERLAP = 50
