@@ -1,3 +1,4 @@
+import gc
 import sys
 import numpy as np
 import ollama
@@ -8,13 +9,8 @@ from config import QDRANT_URL, COLLECTION_NAME, EMBED_MODEL, GENERATION_MODEL, T
 
 MMR_LAMBDA = 0.7  # 1.0 = pure relevance, 0.0 = pure diversity
 
-_reranker = None
-
-def get_reranker():
-    global _reranker
-    if _reranker is None:
-        _reranker = CrossEncoder(RERANKER_MODEL)
-    return _reranker
+def load_reranker():
+    return CrossEncoder(RERANKER_MODEL)
 
 
 def cosine_sim(a, b):
@@ -43,7 +39,7 @@ def mmr(ranked, vectors, k, lmbda=MMR_LAMBDA):
     return selected
 
 
-def retrieve(client, question):
+def retrieve(client, question, reranker=None):
     query_vector = ollama.embed(model=EMBED_MODEL, input=question).embeddings[0]
     results = client.query_points(
         collection_name=COLLECTION_NAME,
@@ -52,9 +48,16 @@ def retrieve(client, question):
         with_vectors=True,
     ).points
 
-    reranker = get_reranker()
+    owns_reranker = reranker is None
+    if owns_reranker:
+        reranker = load_reranker()
+
     pairs = [(question, r.payload["text"]) for r in results]
     scores = reranker.predict(pairs)
+
+    if owns_reranker:
+        del reranker
+        gc.collect()
 
     ranked = sorted(zip(scores, results), key=lambda x: x[0], reverse=True)
 
@@ -69,7 +72,6 @@ def retrieve(client, question):
     ranked_vectors = [r.vector for _, r in deduped]
     selected = mmr(deduped, ranked_vectors, k=TOP_K)
 
-    # lost in the middle: best chunk first, second best last, rest in middle
     if len(selected) > 2:
         reordered = [selected[0]] + selected[2:] + [selected[1]]
     else:

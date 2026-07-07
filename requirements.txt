@@ -1,2 +1,13 @@
 qdrant-client
 ollama
+sentence-transformers
+numpy
+langchain
+langchain-community
+langchain-ollama
+langchain-qdrant
+langchain-text-splitters
+python-dotenv
+telethon
+fastapi
+uvicorn
